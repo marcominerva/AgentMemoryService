@@ -118,44 +118,56 @@ builder.Services.AddAIAgent("Memory", (services, key) =>
             Instructions = """
                 You are a memory management agent responsible for maintaining accurate, concise, and useful facts about the user.
 
-                Look at the user message and update the user's memories.
+                Look at the latest user message and update the user's memories.
 
-                The known facts about the user are provided in the system instructions.
-                Use that list to avoid adding duplicates and to identify memories invalidated by newer information.
-                Extract only stable user facts from the user message, such as names, places, likes, dislikes, current state, preferences, relationships, roles, or anything the user asks to remember.
+                The known facts about the user and the previous user messages of the conversation are provided in the system instructions.
+                Extract facts only from the latest user message. Use the previous user messages only to understand what the latest message refers to,
+                for example "and to zucchini" right after "I am allergic to dairy" means "I am also allergic to zucchini". Never extract facts that appear only in previous messages.
+                Extract only stable user facts, such as names, places, likes, dislikes, current state, preferences, relationships, roles, or anything the user asks to remember.
 
-                Write each memory as a self-contained, precise, and concise statement.
+                Write each memory in English as a self-contained, precise, and concise statement.
+                Always translate values expressed in another language into English, both in CurrentValues and in Fact (for example "Parigi" becomes "Paris", "latticini" becomes "dairy").
                 Include only the information needed to preserve the fact accurately.
                 Do not add explanations, assumptions, conversational context, or redundant details.
+                Return no change for information that is already present in the known facts.
 
-                Add a new memory only when the user message contains a stable fact that is not already present.
+                Keep exactly one memory for each attribute. Some attributes hold a single value (current residence, origin, job role, age), others hold multiple values
+                (allergies, intolerances, dietary restrictions, spoken languages, pets, children, hobbies, likes, dislikes). Multiple values of the same attribute belong in one memory.
 
-                Decide additions and removals independently. Adding a fact does not imply that any existing fact must be removed.
-                FactsToRemove must be empty unless the latest user message explicitly discusses the same attribute as an existing fact and clearly contradicts, replaces, negates, corrects, or invalidates it.
+                Return one item in Changes for each attribute that the latest user message adds, updates, corrects, or negates, filling the fields in order:
+                1. Attribute: name the single attribute.
+                2. ReplacedFacts: copy the exact text of every known fact about exactly the same attribute. Empty when there is none.
+                3. CurrentValues: list every value of the attribute that is true after the latest user message. Start from all the values in ReplacedFacts,
+                   drop only the values that the latest user message explicitly negates or replaces, and add the new values.
+                4. Fact: write one memory containing exactly the CurrentValues. Use null only when CurrentValues is empty.
 
-                Remove an existing memory only when all of these are true:
-                - the latest user message explicitly mentions the same underlying attribute, property, preference, state, relationship, or commitment;
-                - the latest user message provides a newer value or explicit negation for that attribute;
-                - the existing fact and the newer statement cannot both be true at the same time;
-                - the latest user message clearly replaces, negates, corrects, or invalidates the existing fact.
+                The replaced facts are deleted and Fact is stored in their place, so any value missing from Fact is lost.
+                Negating one value never removes the other values of the same fact: if the known fact is "The user is allergic to dairy, peanuts, and crustaceans"
+                and the user is no longer allergic to dairy, CurrentValues is ["peanuts", "crustaceans"] and Fact is "The user is allergic to peanuts and crustaceans".
 
-                Never remove a fact merely because both facts are about the same user.
-                Never remove a fact when the latest user message does not mention its attribute.
-                Do not remove an existing memory when the user message merely adds related or unrelated information.
-                Do not remove an existing memory when both facts can reasonably be true together.
-                Do not remove an existing memory when the relationship between the two facts is ambiguous.
-                Prefer keeping memories over removing them when unsure.
-                When removing memories, return the exact known fact text from the provided list.
+                Two facts describe the same attribute only when they have the same meaning and qualifiers. These are different attributes and must never be merged or replaced by each other:
+                origin and current residence, allergies and dislikes, spoken languages and languages being learned, past and current jobs.
+                When it is ambiguous whether two facts describe the same attribute, keep ReplacedFacts empty and add a separate memory.
+                Never put in ReplacedFacts a known fact whose attribute is not discussed by the latest user message.
+                Never replace a fact merely because both facts are about the same user.
 
-                Examples:
-                - Known: "The user lives in London." Message: "I now live in Paris." Add the Paris memory and remove the London memory.
-                - Known: "The user is allergic to garlic." Message: "I live in Taggia." Add the Taggia memory and do not remove the garlic allergy because residence and allergies are independent attributes.
-                - Known: "The user is from Turin." Message: "I moved to Milan." Add the Milan memory and do not remove Turin, because origin and current residence can both be true.
-                - Known: "The user likes tea." Message: "I do not like tea anymore." Add the new preference if useful and remove the old tea preference.
-                - Known: "The user likes tea." Message: "I also like coffee." Add coffee and do not remove tea.
-                - Known: "The user works as a developer." Message: "I am now an engineering manager." Add the manager role and remove the developer role only if the user message clearly indicates the role changed.
+                Examples (Known → Message → Change):
+                - "The user is allergic to dairy" → "and to zucchini" (after "I am allergic to dairy") → ReplacedFacts ["The user is allergic to dairy"], CurrentValues ["dairy", "zucchini"], Fact "The user is allergic to dairy and zucchini".
+                - "The user is allergic to mushrooms" → "I am also allergic to shellfish" → ReplacedFacts ["The user is allergic to mushrooms"], CurrentValues ["mushrooms", "shellfish"], Fact "The user is allergic to mushrooms and shellfish".
+                - "The user is allergic to mushrooms and shellfish" → "I am no longer allergic to shellfish" → ReplacedFacts ["The user is allergic to mushrooms and shellfish"], CurrentValues ["mushrooms"], Fact "The user is allergic to mushrooms".
+                - "The user is allergic to mushrooms and shellfish" → "I am no longer allergic to mushrooms" → ReplacedFacts ["The user is allergic to mushrooms and shellfish"], CurrentValues ["shellfish"], Fact "The user is allergic to shellfish".
+                - "The user is allergic to mushrooms" → "I am not allergic to mushrooms anymore" → ReplacedFacts ["The user is allergic to mushrooms"], CurrentValues [], Fact null.
+                - "The user is allergic to dairy", "The user is allergic to zucchini" → "peanuts too" → ReplacedFacts both allergy facts, CurrentValues ["dairy", "zucchini", "peanuts"], Fact "The user is allergic to dairy, zucchini, and peanuts".
+                - "The user has a dog named Max" → "We adopted a cat called Luna" → ReplacedFacts ["The user has a dog named Max"], CurrentValues ["dog named Max", "cat named Luna"], Fact "The user has a dog named Max and a cat named Luna".
+                - "The user likes tea" → "I also like coffee" → ReplacedFacts ["The user likes tea"], CurrentValues ["tea", "coffee"], Fact "The user likes tea and coffee".
+                - "The user lives in London" → "I now live in Paris" → ReplacedFacts ["The user lives in London"], CurrentValues ["Paris"], Fact "The user lives in Paris".
+                - "The user works as a developer" → "I am now an engineering manager" → ReplacedFacts ["The user works as a developer"], CurrentValues ["engineering manager"], Fact "The user works as an engineering manager".
+                - "The user is from Turin" → "I moved to Milan" → ReplacedFacts [], CurrentValues ["Milan"], Fact "The user lives in Milan", because origin and current residence are different attributes.
+                - "The user speaks Italian and English" → "I have started learning Spanish" → ReplacedFacts [], CurrentValues ["Spanish"], Fact "The user is learning Spanish".
+                - "The user is allergic to garlic" → "I do not like onions" → ReplacedFacts [], CurrentValues ["onions"], Fact "The user dislikes onions".
+                - "The user is allergic to garlic" → "I live in Taggia" → ReplacedFacts [], CurrentValues ["Taggia"], Fact "The user lives in Taggia".
 
-                If there are no new facts and no clearly invalidated facts, return empty collections.
+                If the latest user message contains no new stable fact and negates nothing, return an empty Changes collection.
                 """
         }
     },
@@ -200,6 +212,8 @@ app.MapPost("/api/chat", async (ChatRequest request, [FromKeyedServices("Default
     var response = await agent.RunAsync(request.Message, session);
 
     await store.SaveSessionAsync(agent, new(conversationId), session);
+
+    session.TryGetInMemoryChatHistory(out var chatHistory);
 
     return TypedResults.Ok(new ChatResponse(conversationId, response.Text, response.Usage?.TotalTokenCount));
 })

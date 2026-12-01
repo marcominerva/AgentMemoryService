@@ -9,7 +9,7 @@ The service exposes chat endpoints that use a default conversational agent. Afte
 The project defines two AI agents:
 
 - **Default agent**: answers user messages, receives the user's known memories as additional context, and can use a date/time tool when needed.
-- **Memory agent**: extracts stable facts from the latest user message and decides which memories should be added or removed.
+- **Memory agent**: extracts stable facts from the latest user message and decides which memories should be added or removed. Memories about the same multi-valued attribute are consolidated into a single fact (for example, "The user is allergic to mushrooms" plus a new shellfish allergy becomes "The user is allergic to mushrooms and shellfish"), and they are rewritten when only some values stop being true.
 
 The request flow is:
 
@@ -17,7 +17,7 @@ The request flow is:
 2. Authentication maps the API key to a user name.
 3. The `UserMemoryContextProvider` loads the user's memories from SQL Server.
 4. The default agent receives those memories as context and generates the response.
-5. The memory agent reviews the latest user message and updates the `Memories` table when it finds new or invalidated stable facts.
+5. The memory agent reviews the latest user message, using the previous user messages of the conversation only to understand references such as "and to zucchini", and updates the `Memories` table when it finds new, invalidated, or consolidatable stable facts.
 6. The conversation session is stored in the `Conversations` table by user and conversation ID.
 
 Both conversation sessions and user memories are persisted in SQL Server.
