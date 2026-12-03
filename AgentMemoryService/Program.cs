@@ -213,8 +213,6 @@ app.MapPost("/api/chat", async (ChatRequest request, [FromKeyedServices("Default
 
     await store.SaveSessionAsync(agent, new(conversationId), session);
 
-    session.TryGetInMemoryChatHistory(out var chatHistory);
-
     return TypedResults.Ok(new ChatResponse(conversationId, response.Text, response.Usage?.TotalTokenCount));
 })
 .RequireAuthorization();
